@@ -259,6 +259,12 @@ async def test_all_expected_tools_are_registered(mcp: FastMCP) -> None:
         "anki_create_deck",
         "anki_list_models",
         "anki_get_model_fields",
+        "anki_get_model_styling",
+        "anki_get_model_templates",
+        "anki_update_model_styling",
+        "anki_update_model_templates",
+        "anki_model_usage",
+        "anki_delete_empty_models",
         "anki_add_note",
         "anki_add_notes",
         "anki_find_notes",
@@ -268,3 +274,148 @@ async def test_all_expected_tools_are_registered(mcp: FastMCP) -> None:
         "anki_remove_tags",
         "anki_suspend",
     }
+
+
+# ── note type design: styling and templates ─────────────────────────────
+
+TEMPLATES = {
+    "Card 1": {
+        "Front": "<!-- highlighter BEGIN -->x<!-- END -->{{Front}}",
+        "Back": "{{FrontSide}}<hr id=answer>{{Back}}<div>{{Extra}}</div>",
+    }
+}
+
+
+async def test_get_model_styling_returns_css(mcp: FastMCP, anki) -> None:
+    anki.reply({"css": ".card { background: #fff; }"})
+
+    output = await call_tool(mcp, "anki_get_model_styling", model_name="Basic (extra)")
+
+    assert anki.sent_body() == {
+        "action": "modelStyling",
+        "version": 6,
+        "params": {"modelName": "Basic (extra)"},
+    }
+    assert ".card { background: #fff; }" in output
+
+
+async def test_get_model_templates_lists_both_sides(mcp: FastMCP, anki) -> None:
+    anki.reply(TEMPLATES)
+
+    output = await call_tool(mcp, "anki_get_model_templates", model_name="Basic (extra)")
+
+    assert anki.sent_body()["action"] == "modelTemplates"
+    assert "Card 1 — Front" in output and "Card 1 — Back" in output
+    assert "{{FrontSide}}" in output
+
+
+async def test_update_model_styling_sends_css_verbatim_and_returns_previous(
+    mcp: FastMCP, anki
+) -> None:
+    anki.reply({"css": ".card { background: #000; }"})
+    new_css = '.card { background: #fff; }\n.tags::before { content: "#"; }'
+
+    output = await call_tool(
+        mcp, "anki_update_model_styling", model_name="Basic (extra)", css=new_css
+    )
+
+    actions = [json.loads(call.request.content)["action"] for call in anki.route.calls]
+    assert actions == ["modelStyling", "updateModelStyling"]
+    assert anki.sent_body()["params"] == {"model": {"name": "Basic (extra)", "css": new_css}}
+    assert ".card { background: #000; }" in output  # previous CSS kept for rollback
+
+
+async def test_update_model_templates_sends_only_given_sides(mcp: FastMCP, anki) -> None:
+    anki.reply(TEMPLATES)
+    new_back = "{{FrontSide}}<hr id=answer>{{Back}}<div class=tags>{{Tags}}</div>"
+
+    output = await call_tool(
+        mcp,
+        "anki_update_model_templates",
+        model_name="Basic (extra)",
+        templates={"Card 1": {"Back": new_back}},
+    )
+
+    assert anki.sent_body() == {
+        "action": "updateModelTemplates",
+        "version": 6,
+        "params": {
+            "model": {"name": "Basic (extra)", "templates": {"Card 1": {"Back": new_back}}}
+        },
+    }
+    assert "highlighter BEGIN" in output  # previous templates kept for rollback
+
+
+async def test_update_model_templates_rejects_unknown_card(mcp: FastMCP, anki) -> None:
+    anki.reply(TEMPLATES)
+
+    output = await call_tool(
+        mcp,
+        "anki_update_model_templates",
+        model_name="Basic (extra)",
+        templates={"Card 2": {"Front": "x"}},
+    )
+
+    assert output.startswith("Error:")
+    assert "Card 2" in output
+    assert anki.sent_body()["action"] == "modelTemplates"  # nothing was written
+
+
+async def test_update_model_templates_rejects_unknown_side(mcp: FastMCP, anki) -> None:
+    anki.reply(TEMPLATES)
+
+    output = await call_tool(
+        mcp,
+        "anki_update_model_templates",
+        model_name="Basic (extra)",
+        templates={"Card 1": {"Styling": "x"}},
+    )
+
+    assert output.startswith("Error:")
+    assert not anki.route.called  # rejected before any request
+
+
+# ── note type cleanup (needs the extras add-on) ─────────────────────────
+
+
+async def test_model_usage_splits_used_and_empty(mcp: FastMCP, anki) -> None:
+    anki.reply({"Cloze": 12, "Basic+++": 0, "Basic (extra)": 300})
+
+    output = await call_tool(mcp, "anki_model_usage")
+
+    assert anki.sent_body()["action"] == "modelUseCounts"
+    assert output.index("Basic (extra) — 300") < output.index("Cloze — 12")
+    assert "## Empty note types (1)" in output and "- Basic+++" in output
+
+
+async def test_model_usage_explains_missing_addon(mcp: FastMCP, anki) -> None:
+    anki.fail("unsupported action")
+
+    output = await call_tool(mcp, "anki_model_usage")
+
+    assert "install_ankiconnect_extras.sh" in output
+
+
+async def test_delete_empty_models_dry_run_changes_nothing(mcp: FastMCP, anki) -> None:
+    anki.reply({"Basic+++": 0, "Cloze": 5})
+
+    output = await call_tool(
+        mcp, "anki_delete_empty_models", model_names=["Basic+++", "Cloze", "Nope"]
+    )
+
+    assert len(anki.route.calls) == 1  # only the count, no delete
+    assert "Would delete" in output and "- Basic+++" in output
+    assert "Cloze (5 notes)" in output and "- Nope" in output
+
+
+async def test_delete_empty_models_confirm_deletes_only_empty(mcp: FastMCP, anki) -> None:
+    anki.reply({"Basic+++": 0, "Cloze": 5})
+
+    output = await call_tool(
+        mcp, "anki_delete_empty_models", model_names=["Basic+++", "Cloze"], confirm=True
+    )
+
+    bodies = [json.loads(c.request.content) for c in anki.route.calls]
+    deletes = [b for b in bodies if b["action"] == "deleteEmptyModel"]
+    assert [b["params"]["modelName"] for b in deletes] == ["Basic+++"]
+    assert "## Deleted (1)" in output and "full sync" in output

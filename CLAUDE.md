@@ -6,8 +6,9 @@ Guidance for Claude Code (and other agents) working in this repository.
 
 An MCP server that exposes a local **Anki** collection to MCP clients (Claude
 Desktop, VS Code) through the **AnkiConnect** add-on. Read tools (decks, note
-types, note search and details) and write tools (create deck, add notes, update
-fields, sync). Managed with **uv**.
+types, note search and details), write tools (create deck, add notes, update
+fields, sync) and design tools (read and replace a note type's CSS and card
+templates). Managed with **uv**.
 
 ## Commands
 
@@ -99,9 +100,21 @@ as a closure over `client`, and ensure the module is called from `register_all`.
 - Anki stops serving AnkiConnect requests while a **modal dialog** is open, which
   surfaces as a timeout.
 - Deck and tag nesting both use `::`. Tags cannot contain spaces.
+- `updateModelStyling` replaces the whole stylesheet and `updateModelTemplates`
+  the given sides; both hit **every note** of the note type. The update tools
+  read the current version first and return it, so a change can be rolled back.
+  Templates often carry add-on blocks (code highlighters): keep them. Close the
+  Card Types window before writing (modal dialog → timeout).
 - Tags are on **notes**, suspension is on **cards**: `addTags`/`removeTags` take
   note ids and one space-separated string; `suspend`/`unsuspend` take card ids,
   which `anki_suspend` resolves from a query with `findCards`.
+
+- Note type cleanup (`anki_model_usage`, `anki_delete_empty_models`) uses actions
+  that AnkiConnect lacks; they come from the companion add-on in
+  `ankiconnect_extras/`, which adds methods flagged `api = True` to the
+  `AnkiConnect` class (that flag is how AnkiConnect finds actions). It cannot be
+  tested here (needs `aqt`); `scripts/install_ankiconnect_extras.sh --check`
+  verifies it against a live Anki. Deleting a note type forces a full sync.
 
 ## Environment variables
 

@@ -12,6 +12,8 @@ Note fields are HTML and are passed through verbatim, so cards can be generated 
 - `anki_list_decks` — every deck (`::` denotes nesting)
 - `anki_list_models` — every note type
 - `anki_get_model_fields` — a note type's field names, in template order
+- `anki_get_model_styling` — a note type's CSS (the Styling tab)
+- `anki_get_model_templates` — a note type's card templates, Front and Back HTML
 - `anki_find_notes` — note ids matching an Anki search query
 - `anki_get_notes_info` — full note details: model, tags, fields, cards
 
@@ -24,6 +26,32 @@ Note fields are HTML and are passed through verbatim, so cards can be generated 
 - `anki_add_tags` / `anki_remove_tags` — tag or untag notes by id
 - `anki_suspend` — suspend (or unsuspend) every card matching a search query
 - `anki_sync` — sync the collection with AnkiWeb
+
+**Design** (affects every note of the note type; the previous version is returned for rollback)
+
+- `anki_update_model_styling` — replace a note type's CSS
+- `anki_update_model_templates` — replace the Front and/or Back template of existing card types
+
+Note type cleanup (needs the **extras add-on**, see below):
+
+- `anki_model_usage` — number of notes per note type, empty types listed apart
+- `anki_delete_empty_models` — delete note types with zero notes (dry run unless `confirm=True`; next sync is a full sync)
+
+## Extras add-on
+
+AnkiConnect cannot count or delete note types. `ankiconnect_extras/` is a small
+separate Anki add-on that adds two actions to AnkiConnect at startup
+(`modelUseCounts`, `deleteEmptyModel`). Being separate, it survives AnkiConnect
+updates. On the machine running Anki:
+
+```bash
+scripts/install_ankiconnect_extras.sh          # copy into addons21/anki_mcp_extras
+# restart Anki
+scripts/install_ankiconnect_extras.sh --check  # does AnkiConnect answer modelUseCounts?
+```
+
+If a future AnkiConnect changes how it dispatches actions, `--check` fails and the
+two cleanup tools report "unsupported action"; every other tool keeps working.
 
 ## Requirements
 
