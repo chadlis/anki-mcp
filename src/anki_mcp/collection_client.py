@@ -64,8 +64,9 @@ class CollectionClient:
     """Serve AnkiConnect actions from a local collection synced with AnkiWeb."""
 
     def __init__(self, settings: Settings) -> None:
-        if not settings.ankiweb_hkey:
-            raise ValueError("ANKIWEB_HKEY is required when ANKI_BACKEND=collection")
+        # No check of ANKIWEB_HKEY here: the server module is imported at build
+        # time (entrypoint inspection), possibly without secrets. It is checked
+        # on first use, where it becomes a readable tool error.
         self._settings = settings
         self._dir = Path(settings.collection_dir or tempfile.mkdtemp(prefix="anki-mcp-"))
         self._executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="anki")
@@ -132,6 +133,10 @@ class CollectionClient:
     def _open(self) -> None:
         if self._col is not None:
             return
+        if not self._settings.ankiweb_hkey:
+            raise AnkiConnectError(
+                "config", "ANKIWEB_HKEY is not set; add it to the server's secrets"
+            )
         from anki.collection import Collection
         from anki.sync_pb2 import SyncAuth
 

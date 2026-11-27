@@ -124,3 +124,9 @@ async def test_failed_post_write_sync_drops_the_cache(client, monkeypatch) -> No
 async def test_schema_changes_are_refused(client) -> None:
     with pytest.raises(AnkiConnectError, match="full upload"):
         await client.rpc("noteTypes.deleteUnused", noteTypes=[{"name": "X"}])
+
+
+async def test_missing_key_is_a_call_error_not_an_import_error(tmp_path) -> None:
+    c = CollectionClient(Settings(backend="collection", collection_dir=str(tmp_path)))
+    with pytest.raises(AnkiConnectError, match="ANKIWEB_HKEY"):
+        await c.invoke("deckNames")
