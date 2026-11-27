@@ -262,7 +262,8 @@ def register(mcp: FastMCP, client: AnkiConnectClient) -> None:
         (sync the other devices first). Close Anki's dialogs before running.
 
         Uses AnkiConnect's JSON-RPC method `noteTypes.deleteUnused`, which itself
-        refuses a type in use; recent AnkiConnect releases only.
+        refuses a type in use. Local mode (AnkiConnect) only: the hosted server
+        refuses it, since it would need a full upload; do it in the Anki app.
 
         Args:
             model_names: Exact note type names, e.g. `["Basic+++", "Code fix"]`.

@@ -273,6 +273,9 @@ async def test_all_expected_tools_are_registered(mcp: FastMCP) -> None:
         "anki_add_tags",
         "anki_remove_tags",
         "anki_suspend",
+        "anki_cards_info",
+        "anki_answer_cards",
+        "anki_delete_notes",
     }
 
 
@@ -449,3 +452,37 @@ async def test_delete_empty_models_reports_rpc_item_error(mcp: FastMCP, anki) ->
     )
 
     assert "## Deleted (0)" in output and "Basic+++: Note type is in use." in output
+
+
+# ── review tools ────────────────────────────────────────────────────────
+
+
+async def test_answer_cards_validates_before_calling_anki(mcp: FastMCP, anki) -> None:
+    anki.reply([True])
+
+    output = await call_tool(mcp, "anki_answer_cards", answers=[{"card_id": 1, "ease": 5}])
+
+    assert output.startswith("Error") and not anki.route.called
+
+
+async def test_answer_cards_sends_camelcase_answers(mcp: FastMCP, anki) -> None:
+    anki.reply([True, False])
+
+    output = await call_tool(
+        mcp, "anki_answer_cards", answers=[{"card_id": 1, "ease": 1}, {"card_id": 2, "ease": 3}]
+    )
+
+    assert anki.sent_body()["params"]["answers"] == [
+        {"cardId": 1, "ease": 1},
+        {"cardId": 2, "ease": 3},
+    ]
+    assert "card 1: Again" in output and "Refused" in output and "card 2" in output
+
+
+async def test_delete_notes_is_a_dry_run_by_default(mcp: FastMCP, anki) -> None:
+    anki.reply([{"noteId": 7, "modelName": "Basic", "fields": {"Front": {"value": "q"}}}, {}])
+
+    output = await call_tool(mcp, "anki_delete_notes", note_ids=[7, 8])
+
+    assert len(anki.route.calls) == 1  # notesInfo only
+    assert "Would delete" in output and "7 — Basic — q" in output and "- 8" in output

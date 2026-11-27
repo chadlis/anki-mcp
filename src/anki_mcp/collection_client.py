@@ -56,6 +56,8 @@ WRITE_ACTIONS = frozenset(
         "unsuspend",
         "updateModelStyling",
         "updateModelTemplates",
+        "answerCards",
+        "deleteNotes",
     }
 )
 
@@ -342,3 +344,64 @@ class CollectionClient:
     def _a_unsuspend(self, cards: list[int]) -> bool:
         self._col.sched.unsuspend_cards(cards)
         return True
+
+    def _a_cardsInfo(self, cards: list[int]) -> list[dict[str, Any]]:
+        from anki.errors import NotFoundError
+
+        today = self._col.sched.today
+        infos: list[dict[str, Any]] = []
+        for card_id in cards:
+            try:
+                card = self._col.get_card(card_id)
+            except NotFoundError:
+                infos.append({})
+                continue
+            note = card.note()
+            info: dict[str, Any] = {
+                "cardId": int(card.id),
+                "note": int(card.nid),
+                "deckName": self._col.decks.name(card.current_deck_id()),
+                "modelName": note.note_type()["name"],
+                "sortField": note.fields[note.note_type()["sortf"]],
+                "type": card.type,
+                "queue": card.queue,
+                "due": card.due,
+                "interval": card.ivl,
+                "factor": card.factor,
+                "reps": card.reps,
+                "lapses": card.lapses,
+                "leech": "leech" in [t.lower() for t in note.tags],
+                "mod": card.mod,
+            }
+            if card.queue in (2, 3):  # due is a day number
+                info["dueInDays"] = card.due - today
+            infos.append(info)
+        return infos
+
+    def _a_answerCards(self, answers: list[dict[str, int]]) -> list[bool]:
+        from anki.errors import NotFoundError
+        from anki.scheduler.v3 import CardAnswer
+
+        ratings = {1: CardAnswer.AGAIN, 2: CardAnswer.HARD, 3: CardAnswer.GOOD, 4: CardAnswer.EASY}
+        results: list[bool] = []
+        for answer in answers:
+            try:
+                card = self._col.get_card(int(answer["cardId"]))
+            except NotFoundError:
+                results.append(False)
+                continue
+            if card.queue < 0 or int(answer["ease"]) not in ratings:
+                results.append(False)  # suspended or buried: Anki would not show it
+                continue
+            card.start_timer()
+            states = self._col._backend.get_scheduling_states(card.id)
+            self._col.sched.answer_card(
+                self._col.sched.build_answer(
+                    card=card, states=states, rating=ratings[int(answer["ease"])]
+                )
+            )
+            results.append(True)
+        return results
+
+    def _a_deleteNotes(self, notes: list[int]) -> None:
+        self._col.remove_notes(notes)

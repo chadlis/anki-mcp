@@ -17,12 +17,12 @@ def register(mcp: FastMCP, client: AnkiConnectClient) -> None:
     async def anki_check_connection(
         response_format: ResponseFormat = ResponseFormat.MARKDOWN,
     ) -> str:
-        """Check that Anki is running and AnkiConnect is reachable.
+        """Check that the collection is reachable, and say how.
 
-        Call this first when any other Anki tool fails — it distinguishes "Anki
-        is closed" from "the request itself was wrong".
-
-        Returns the AnkiConnect API version (6) on success.
+        Two modes: hosted (the server opens the collection itself and syncs it
+        with AnkiWeb; no Anki app needed) or local (a running Anki with the
+        AnkiConnect add-on). Call this first when another Anki tool fails: it
+        separates "cannot reach the collection" from "the request was wrong".
         """
         try:
             version = await client.invoke("version")

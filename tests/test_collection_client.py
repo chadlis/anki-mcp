@@ -130,3 +130,23 @@ async def test_missing_key_is_a_call_error_not_an_import_error(tmp_path) -> None
     c = CollectionClient(Settings(backend="collection", collection_dir=str(tmp_path)))
     with pytest.raises(AnkiConnectError, match="ANKIWEB_HKEY"):
         await c.invoke("deckNames")
+
+
+async def test_cards_info_answer_and_delete(client) -> None:
+    note_id = await client.invoke("addNote", note=basic("q"))
+    [card_id] = await client.invoke("findCards", query=f"nid:{note_id}")
+
+    [info] = await client.invoke("cardsInfo", cards=[card_id])
+    assert info["queue"] == 0 and info["reps"] == 0 and info["sortField"] == "q"
+
+    before = client.syncs
+    assert await client.invoke("answerCards", answers=[{"cardId": card_id, "ease": 1}]) == [True]
+    assert client.syncs == before + 1  # an answer is a write: pushed at once
+    [info] = await client.invoke("cardsInfo", cards=[card_id])
+    assert info["reps"] == 1 and info["queue"] in (1, 3)
+
+    await client.invoke("suspend", cards=[card_id])
+    assert await client.invoke("answerCards", answers=[{"cardId": card_id, "ease": 3}]) == [False]
+
+    await client.invoke("deleteNotes", notes=[note_id])
+    assert await client.invoke("notesInfo", notes=[note_id]) == [{}]
