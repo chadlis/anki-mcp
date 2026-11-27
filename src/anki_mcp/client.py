@@ -79,9 +79,41 @@ class AnkiConnectClient:
             # absence, but sending it uniformly keeps the wire format one shape.
             "params": params,
         }
+        envelope = await self._post(self.url, payload, action)
 
+        # The envelope always carries both keys; a missing `error` means we are
+        # not talking to AnkiConnect v6.
+        error = envelope.get("error")
+        if error is not None:
+            raise AnkiConnectError(action, str(error))
+
+        return envelope.get("result")
+
+    async def rpc(self, method: str, **params: Any) -> Any:
+        """Call a method of AnkiConnect's JSON-RPC API and return its `result`.
+
+        Recent AnkiConnect releases serve, next to the legacy root endpoint, a
+        JSON-RPC 2.0 API at `/api/v1` with dotted method names
+        (`noteTypes.deleteUnused`, `noteTypes.list`, …). Some operations exist
+        only there. Older AnkiConnect versions do not have it and answer with an
+        error, which is raised as `AnkiConnectError`.
+        """
+        payload = {"jsonrpc": "2.0", "id": 1, "method": method, "params": params}
+        envelope = await self._post(self.url.rstrip("/") + "/api/v1", payload, method)
+        error = envelope.get("error")
+        if error is not None:
+            message = error.get("message", error) if isinstance(error, dict) else error
+            raise AnkiConnectError(method, str(message))
+        if "result" not in envelope:
+            raise AnkiConnectError(
+                method, "this AnkiConnect has no JSON-RPC API (/api/v1); update the add-on"
+            )
+        return envelope["result"]
+
+    async def _post(self, url: str, payload: dict[str, Any], name: str) -> dict[str, Any]:
+        """POST `payload` and return the decoded JSON body; map transport failures."""
         try:
-            response = await self._client.post(self.url, json=payload)
+            response = await self._client.post(url, json=payload)
         except httpx.TimeoutException as exc:
             raise timed_out(self.url, self._settings.timeout) from exc
         except httpx.ConnectError as exc:
@@ -91,23 +123,18 @@ class AnkiConnectClient:
 
         if response.status_code != httpx.codes.OK:
             body = response.text[:200]
-            raise AnkiConnectError(action, f"HTTP {response.status_code} from AnkiConnect: {body}")
+            raise AnkiConnectError(name, f"HTTP {response.status_code} from AnkiConnect: {body}")
 
         try:
             envelope = response.json()
         except ValueError as exc:
             # Something answered on port 8765, but it was not AnkiConnect.
             raise AnkiConnectError(
-                action, f"expected a JSON envelope, got: {response.text[:200]!r}"
+                name, f"expected a JSON envelope, got: {response.text[:200]!r}"
             ) from exc
-
-        # The envelope always carries both keys; a missing `error` means we are
-        # not talking to AnkiConnect v6.
-        error = envelope.get("error")
-        if error is not None:
-            raise AnkiConnectError(action, str(error))
-
-        return envelope.get("result")
+        if not isinstance(envelope, dict):
+            raise AnkiConnectError(name, f"unexpected reply: {str(envelope)[:200]!r}")
+        return envelope
 
     async def aclose(self) -> None:
         """Close the underlying HTTP connection pool."""

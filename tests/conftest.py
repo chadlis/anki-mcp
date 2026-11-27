@@ -48,7 +48,8 @@ def anki(settings: Settings):
       - `sent_body()` — the decoded JSON body of the last request
     """
     with respx.mock(assert_all_called=False) as mock:
-        route = mock.post(settings.anki_connect_url)
+        # startswith: also catches the JSON-RPC endpoint at /api/v1.
+        route = mock.post(url__startswith=settings.anki_connect_url)
 
         class Anki:
             def __init__(self) -> None:

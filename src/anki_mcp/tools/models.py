@@ -204,9 +204,25 @@ def register(mcp: FastMCP, client: AnkiConnectClient) -> None:
         )
 
     # ── Note type cleanup ─────────────────────────────────────────────────
-    # AnkiConnect has no action to count or delete note types. Both tools below
-    # rely on actions added by the companion add-on in `ankiconnect_extras/`
-    # (installed with `scripts/install_ankiconnect_extras.sh`).
+
+    async def usage_counts() -> dict[str, int | None]:
+        """Number of notes per note type (None when the count failed).
+
+        Searches by model id (`mid:`) rather than by name: `note:` treats `_`
+        and `*` as wildcards, so `note:Basic_` would also match `Basic+`. All
+        searches go in one `multi` round trip.
+        """
+        ids = await client.invoke("modelNamesAndIds")
+        names = list(ids)
+        actions = [{"action": "findNotes", "params": {"query": f"mid:{ids[n]}"}} for n in names]
+        results = await client.invoke("multi", actions=actions)
+        counts: dict[str, int | None] = {}
+        for name, item in zip(names, results or [], strict=False):
+            # v6 `multi` wraps each result in its own envelope.
+            if isinstance(item, dict):
+                item = None if item.get("error") is not None else item.get("result")
+            counts[name] = len(item) if isinstance(item, list) else None
+        return counts
 
     @mcp.tool(annotations=READ_ONLY)
     async def anki_model_usage(
@@ -214,26 +230,24 @@ def register(mcp: FastMCP, client: AnkiConnectClient) -> None:
     ) -> str:
         """Count the notes of every note type, to spot unused types.
 
-        Needs the anki-mcp extras add-on (action `modelUseCounts`); without it
-        the call fails with "unsupported action" — install it with
-        `scripts/install_ankiconnect_extras.sh` on the machine running Anki.
         Empty types can then be removed with `anki_delete_empty_models`.
         """
         try:
-            counts = await client.invoke("modelUseCounts")
+            counts = await usage_counts()
         except Exception as exc:
-            return _extras_hint(handle_api_error(exc))
+            return handle_api_error(exc)
 
-        counts = dict(sorted((counts or {}).items(), key=lambda kv: (-kv[1], kv[0].lower())))
+        ordered = dict(sorted(counts.items(), key=lambda kv: (-(kv[1] or 0), kv[0].lower())))
         if response_format == ResponseFormat.JSON:
-            return to_json(counts)
+            return to_json(ordered)
 
-        used = [f"{name} — {n}" for name, n in counts.items() if n]
-        empty = [name for name, n in counts.items() if not n]
-        return (
-            f"{bullet_list('Note types in use', used)}\n\n"
-            f"{bullet_list('Empty note types', empty)}"
-        )
+        used = [f"{name} — {n}" for name, n in ordered.items() if n]
+        empty = [name for name, n in ordered.items() if n == 0]
+        unknown = [name for name, n in ordered.items() if n is None]
+        parts = [bullet_list("Note types in use", used), bullet_list("Empty note types", empty)]
+        if unknown:
+            parts.append(bullet_list("Count failed", unknown))
+        return "\n\n".join(parts)
 
     @mcp.tool(annotations=DESTRUCTIVE)
     async def anki_delete_empty_models(
@@ -247,8 +261,8 @@ def register(mcp: FastMCP, client: AnkiConnectClient) -> None:
         changes the collection schema, so the **next sync is a one-way full sync**
         (sync the other devices first). Close Anki's dialogs before running.
 
-        Needs the anki-mcp extras add-on (actions `modelUseCounts` and
-        `deleteEmptyModel`); see `anki_model_usage`.
+        Uses AnkiConnect's JSON-RPC method `noteTypes.deleteUnused`, which itself
+        refuses a type in use; recent AnkiConnect releases only.
 
         Args:
             model_names: Exact note type names, e.g. `["Basic+++", "Code fix"]`.
@@ -257,33 +271,46 @@ def register(mcp: FastMCP, client: AnkiConnectClient) -> None:
         if not model_names:
             return "Error: give at least one note type name."
         try:
-            counts = await client.invoke("modelUseCounts") or {}
+            counts = await usage_counts()
         except Exception as exc:
-            return _extras_hint(handle_api_error(exc))
+            return handle_api_error(exc)
 
         unknown = [m for m in model_names if m not in counts]
         in_use = [f"{m} ({counts[m]} notes)" for m in model_names if counts.get(m)]
-        deletable = [m for m in model_names if m in counts and not counts[m]]
+        uncounted = [m for m in model_names if m in counts and counts[m] is None]
+        deletable = [m for m in model_names if counts.get(m) == 0]
 
         report = []
         if unknown:
             report.append(bullet_list("Unknown note types (skipped)", unknown))
         if in_use:
             report.append(bullet_list("Still in use (refused)", in_use))
+        if uncounted:
+            report.append(bullet_list("Count failed (skipped)", uncounted))
 
         if not confirm:
             report.insert(0, bullet_list("Would delete (dry run, nothing changed)", deletable))
             if deletable:
                 report.append("Call again with `confirm=True` to delete them.")
             return "\n\n".join(report)
+        if not deletable:
+            report.insert(0, bullet_list("Deleted", []))
+            return "\n\n".join(report)
+
+        try:
+            result = await client.rpc(
+                "noteTypes.deleteUnused", noteTypes=[{"name": m} for m in deletable]
+            )
+        except Exception as exc:
+            return handle_api_error(exc)
 
         deleted, failed = [], []
-        for name in deletable:
-            try:
-                await client.invoke("deleteEmptyModel", modelName=name)
+        for item in (result or {}).get("items", []):
+            name = deletable[item["index"]]
+            if "error" in item:
+                failed.append(f"{name}: {item['error'].get('message', item['error'])}")
+            else:
                 deleted.append(name)
-            except Exception as exc:
-                failed.append(f"{name}: {handle_api_error(exc)}")
 
         report.insert(0, bullet_list("Deleted", deleted))
         if failed:
@@ -291,14 +318,3 @@ def register(mcp: FastMCP, client: AnkiConnectClient) -> None:
         if deleted:
             report.append("The next sync will be a one-way full sync.")
         return "\n\n".join(report)
-
-
-def _extras_hint(message: str) -> str:
-    """Point at the companion add-on when AnkiConnect lacks the extra actions."""
-    if "unsupported action" in message.lower():
-        return (
-            f"{message}\n\nThis tool needs the anki-mcp extras add-on: run "
-            "`scripts/install_ankiconnect_extras.sh` on the machine running Anki, "
-            "then restart Anki."
-        )
-    return message

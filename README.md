@@ -32,26 +32,10 @@ Note fields are HTML and are passed through verbatim, so cards can be generated 
 - `anki_update_model_styling` — replace a note type's CSS
 - `anki_update_model_templates` — replace the Front and/or Back template of existing card types
 
-Note type cleanup (needs the **extras add-on**, see below):
+Note type cleanup (needs a recent AnkiConnect, with its JSON-RPC API at `/api/v1`):
 
 - `anki_model_usage` — number of notes per note type, empty types listed apart
 - `anki_delete_empty_models` — delete note types with zero notes (dry run unless `confirm=True`; next sync is a full sync)
-
-## Extras add-on
-
-AnkiConnect cannot count or delete note types. `ankiconnect_extras/` is a small
-separate Anki add-on that adds two actions to AnkiConnect at startup
-(`modelUseCounts`, `deleteEmptyModel`). Being separate, it survives AnkiConnect
-updates. On the machine running Anki:
-
-```bash
-scripts/install_ankiconnect_extras.sh          # copy into addons21/anki_mcp_extras
-# restart Anki
-scripts/install_ankiconnect_extras.sh --check  # does AnkiConnect answer modelUseCounts?
-```
-
-If a future AnkiConnect changes how it dispatches actions, `--check` fails and the
-two cleanup tools report "unsupported action"; every other tool keeps working.
 
 ## Requirements
 

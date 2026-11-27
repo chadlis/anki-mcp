@@ -109,12 +109,13 @@ as a closure over `client`, and ensure the module is called from `register_all`.
   note ids and one space-separated string; `suspend`/`unsuspend` take card ids,
   which `anki_suspend` resolves from a query with `findCards`.
 
-- Note type cleanup (`anki_model_usage`, `anki_delete_empty_models`) uses actions
-  that AnkiConnect lacks; they come from the companion add-on in
-  `ankiconnect_extras/`, which adds methods flagged `api = True` to the
-  `AnkiConnect` class (that flag is how AnkiConnect finds actions). It cannot be
-  tested here (needs `aqt`); `scripts/install_ankiconnect_extras.sh --check`
-  verifies it against a live Anki. Deleting a note type forces a full sync.
+- Recent AnkiConnect releases also serve a **JSON-RPC 2.0 API at `/api/v1`**
+  (`{"jsonrpc": "2.0", "id": 1, "method": "noteTypes.deleteUnused", ...}`), with
+  operations the legacy actions lack. `AnkiConnectClient.rpc()` calls it;
+  `anki_delete_empty_models` uses `noteTypes.deleteUnused`, which refuses a type
+  in use. Deleting a note type forces a one-way full sync.
+- Search note types by id (`mid:123`), never `note:Name`: `_` and `*` are
+  wildcards in Anki search, so `note:Basic_` also matches `Basic+`.
 
 ## Environment variables
 

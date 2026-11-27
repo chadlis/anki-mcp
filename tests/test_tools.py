@@ -375,47 +375,77 @@ async def test_update_model_templates_rejects_unknown_side(mcp: FastMCP, anki) -
     assert not anki.route.called  # rejected before any request
 
 
-# ── note type cleanup (needs the extras add-on) ─────────────────────────
+# ── note type cleanup ───────────────────────────────────────────────────
+
+IDS = {"Basic (extra)": 1, "Cloze": 2, "Basic+++": 3}
+MULTI = [
+    {"result": [10, 11, 12], "error": None},
+    {"result": [20], "error": None},
+    {"result": [], "error": None},
+]
 
 
-async def test_model_usage_splits_used_and_empty(mcp: FastMCP, anki) -> None:
-    anki.reply({"Cloze": 12, "Basic+++": 0, "Basic (extra)": 300})
+def reply_by_action(anki, rpc_result=None) -> None:
+    """Answer legacy calls by action name and JSON-RPC calls with `rpc_result`."""
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content)
+        if "jsonrpc" in body:
+            return httpx.Response(200, json={"jsonrpc": "2.0", "id": 1, "result": rpc_result})
+        result = {"modelNamesAndIds": IDS, "multi": MULTI}[body["action"]]
+        return httpx.Response(200, json={"result": result, "error": None})
+
+    anki.route.mock(side_effect=respond)
+
+
+def sent(anki) -> list[dict]:
+    return [json.loads(call.request.content) for call in anki.route.calls]
+
+
+async def test_model_usage_counts_by_model_id(mcp: FastMCP, anki) -> None:
+    reply_by_action(anki)
 
     output = await call_tool(mcp, "anki_model_usage")
 
-    assert anki.sent_body()["action"] == "modelUseCounts"
-    assert output.index("Basic (extra) — 300") < output.index("Cloze — 12")
+    multi = next(b for b in sent(anki) if b.get("action") == "multi")
+    queries = [a["params"]["query"] for a in multi["params"]["actions"]]
+    assert queries == ["mid:1", "mid:2", "mid:3"]  # never note:<name> (wildcards)
+    assert output.index("Basic (extra) — 3") < output.index("Cloze — 1")
     assert "## Empty note types (1)" in output and "- Basic+++" in output
 
 
-async def test_model_usage_explains_missing_addon(mcp: FastMCP, anki) -> None:
-    anki.fail("unsupported action")
-
-    output = await call_tool(mcp, "anki_model_usage")
-
-    assert "install_ankiconnect_extras.sh" in output
-
-
 async def test_delete_empty_models_dry_run_changes_nothing(mcp: FastMCP, anki) -> None:
-    anki.reply({"Basic+++": 0, "Cloze": 5})
+    reply_by_action(anki)
 
     output = await call_tool(
         mcp, "anki_delete_empty_models", model_names=["Basic+++", "Cloze", "Nope"]
     )
 
-    assert len(anki.route.calls) == 1  # only the count, no delete
+    assert not any("jsonrpc" in b for b in sent(anki))
     assert "Would delete" in output and "- Basic+++" in output
-    assert "Cloze (5 notes)" in output and "- Nope" in output
+    assert "Cloze (1 notes)" in output and "- Nope" in output
 
 
-async def test_delete_empty_models_confirm_deletes_only_empty(mcp: FastMCP, anki) -> None:
-    anki.reply({"Basic+++": 0, "Cloze": 5})
+async def test_delete_empty_models_confirm_uses_json_rpc(mcp: FastMCP, anki) -> None:
+    reply_by_action(anki, rpc_result={"items": [{"index": 0, "result": {"changed": True}}]})
 
     output = await call_tool(
         mcp, "anki_delete_empty_models", model_names=["Basic+++", "Cloze"], confirm=True
     )
 
-    bodies = [json.loads(c.request.content) for c in anki.route.calls]
-    deletes = [b for b in bodies if b["action"] == "deleteEmptyModel"]
-    assert [b["params"]["modelName"] for b in deletes] == ["Basic+++"]
+    call = anki.route.calls.last.request
+    assert call.url.path == "/api/v1"
+    assert json.loads(call.content)["method"] == "noteTypes.deleteUnused"
+    assert json.loads(call.content)["params"] == {"noteTypes": [{"name": "Basic+++"}]}
     assert "## Deleted (1)" in output and "full sync" in output
+
+
+async def test_delete_empty_models_reports_rpc_item_error(mcp: FastMCP, anki) -> None:
+    rpc = {"items": [{"index": 0, "error": {"code": -1, "message": "Note type is in use."}}]}
+    reply_by_action(anki, rpc_result=rpc)
+
+    output = await call_tool(
+        mcp, "anki_delete_empty_models", model_names=["Basic+++"], confirm=True
+    )
+
+    assert "## Deleted (0)" in output and "Basic+++: Note type is in use." in output
