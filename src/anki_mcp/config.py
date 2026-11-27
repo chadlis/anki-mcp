@@ -25,6 +25,13 @@ class Settings:
     transport: str = "stdio"
     host: str = "0.0.0.0"
     port: int = 8000
+    # "ankiconnect" (talk to a running Anki) or "collection" (open the
+    # collection directly and sync it with AnkiWeb; for remote hosting).
+    backend: str = "ankiconnect"
+    ankiweb_hkey: str = ""
+    ankiweb_endpoint: str = ""
+    collection_dir: str = ""
+    sync_max_age: float = 10.0
 
     @classmethod
     def from_env(cls) -> Settings:
@@ -42,6 +49,11 @@ class Settings:
             transport=os.getenv("MCP_TRANSPORT", "stdio").strip().lower(),
             host=os.getenv("HOST", "0.0.0.0"),
             port=_int_env("PORT", 8000),
+            backend=os.getenv("ANKI_BACKEND", "ankiconnect").strip().lower(),
+            ankiweb_hkey=os.getenv("ANKIWEB_HKEY", "").strip(),
+            ankiweb_endpoint=os.getenv("ANKIWEB_ENDPOINT", "").strip(),
+            collection_dir=os.getenv("ANKI_COLLECTION_DIR", "").strip(),
+            sync_max_age=_float_env("ANKI_SYNC_MAX_AGE", 10.0),
         )
 
 

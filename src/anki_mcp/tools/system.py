@@ -32,6 +32,8 @@ def register(mcp: FastMCP, client: AnkiConnectClient) -> None:
         if response_format == ResponseFormat.JSON:
             return to_json({"connected": True, "version": version, "url": client.url})
 
+        if "AnkiWeb" in client.url:
+            return f"Connected to {client.url}; the collection is synced with AnkiWeb."
         return (
             f"Connected to AnkiConnect at {client.url} (API version {version}). "
             "Anki is running."

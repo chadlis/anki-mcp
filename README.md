@@ -37,6 +37,28 @@ Note type cleanup (needs a recent AnkiConnect, with its JSON-RPC API at `/api/v1
 - `anki_model_usage` — number of notes per note type, empty types listed apart
 - `anki_delete_empty_models` — delete note types with zero notes (dry run unless `confirm=True`; next sync is a full sync)
 
+## Hosted mode (no Anki app)
+
+With `ANKI_BACKEND=collection`, the server does not talk to AnkiConnect: it opens
+the collection itself with Anki's Python library (`anki` on PyPI) and keeps it in
+sync with AnkiWeb. Anki does not need to be running anywhere, so the server can
+be deployed remotely (Prefect Horizon / FastMCP Cloud, entrypoint
+`src/anki_mcp/server.py:mcp`).
+
+1. Get your AnkiWeb session key: `uv run python scripts/ankiweb_login.py`.
+2. Set `ANKI_BACKEND=collection` and `ANKIWEB_HKEY=<key>` (a secret) on the host.
+3. Optional: `ANKI_COLLECTION_DIR` (cache folder, default a temp dir),
+   `ANKI_SYNC_MAX_AGE` (seconds before a read re-syncs, default 10).
+4. Check it locally first: `read -rs ANKIWEB_HKEY && export ANKIWEB_HKEY`, then
+   `uv run python scripts/smoke_hosted.py` (read-only; typing the key inline
+   would leave it in your shell history).
+
+AnkiWeb is the source of truth; the local collection is a disposable cache. A
+fresh instance downloads the collection, reads re-sync when the last sync is
+older than `ANKI_SYNC_MAX_AGE`, and every write is synced at once. The server
+never does a full upload, so operations that change the collection schema
+(`anki_delete_empty_models`) are refused in this mode: do them in Anki.
+
 ## Requirements
 
 - uv

@@ -117,10 +117,22 @@ as a closure over `client`, and ensure the module is called from `register_all`.
 - Search note types by id (`mid:123`), never `note:Name`: `_` and `*` are
   wildcards in Anki search, so `note:Basic_` also matches `Basic+`.
 
+- **Two clients, one interface.** `AnkiConnectClient` (HTTP to a running Anki)
+  and `CollectionClient` (`collection_client.py`, opens the collection with the
+  `anki` library and syncs with AnkiWeb) both expose `invoke(action, **params)`
+  with AnkiConnect action names and result shapes; `ANKI_BACKEND` picks one in
+  `build_server()`. A tool that needs a new action must get a `_a_<action>`
+  handler in `CollectionClient` too. Collection calls run on one worker thread;
+  writes are followed by a sync, and a failed sync drops the cache. Never add a
+  full upload to `CollectionClient`: it would overwrite AnkiWeb with a cache.
+
 ## Environment variables
 
 - `ANKI_CONNECT_URL` — default `http://localhost:8765`.
 - `ANKI_TIMEOUT` — HTTP timeout in seconds (default `30`).
+- `ANKI_BACKEND` — `ankiconnect` (default) or `collection` (hosted, needs
+  `ANKIWEB_HKEY`; optional `ANKIWEB_ENDPOINT`, `ANKI_COLLECTION_DIR`,
+  `ANKI_SYNC_MAX_AGE`).
 - `MCP_TRANSPORT` — `stdio` (default) or `http` (streamable-http, endpoint `/mcp`).
 - `HOST` / `PORT` — bind address for the `http` transport (default `0.0.0.0:8000`).
 

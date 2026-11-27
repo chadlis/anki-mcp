@@ -20,14 +20,15 @@ from fastmcp import FastMCP
 # loads this file as a standalone module, where relative imports have no parent
 # package. The rest of the package uses relative imports normally.
 from anki_mcp.client import AnkiConnectClient
+from anki_mcp.collection_client import CollectionClient
 from anki_mcp.config import Settings
 from anki_mcp.tools import register_all
 
 INSTRUCTIONS = """\
-Bridges to a local Anki collection through the AnkiConnect add-on.
-
-Anki must be running on this machine for any tool to work; anki_check_connection
-tells you whether it is.
+Reads and edits the user's Anki collection. Depending on how the server is run,
+it talks to a running Anki through the AnkiConnect add-on, or opens the
+collection itself and keeps it in sync with AnkiWeb (hosted mode, no Anki app
+needed). anki_check_connection tells you which, and whether it works.
 
 Note fields are HTML fragments and are sent to Anki verbatim — write the markup
 you want rendered (<b>, <pre><code>, <span class="hljs-...">) and do not escape
@@ -38,7 +39,11 @@ it. Cloze deletions use {{c1::...}} and need a cloze note type.
 def build_server(settings: Settings | None = None) -> FastMCP:
     """Create the FastMCP instance with all tools registered."""
     settings = settings or Settings.from_env()
-    client = AnkiConnectClient(settings)
+    client: AnkiConnectClient | CollectionClient
+    if settings.backend == "collection":
+        client = CollectionClient(settings)
+    else:
+        client = AnkiConnectClient(settings)
 
     mcp = FastMCP(name="anki-mcp", instructions=INSTRUCTIONS)
     register_all(mcp, client)
